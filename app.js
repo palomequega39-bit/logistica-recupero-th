@@ -474,8 +474,12 @@ function inicializarSyncRemoto(){
     estadosRemotosRef.on("value", snapshot => {
       const remoto = snapshot.val() || {};
       estadosRemotosCache = remoto;
+      // 🔴 FIX: el Estado de Recupero ahora es AUTOMÁTICO (sale del coloreo
+      // de los productos). Antes acá se aplicaba el valor guardado en la
+      // nube y pisaba al calculado (quedaba "Faltan cosas" aunque todos los
+      // productos estuvieran pintados). Ahora se recalcula siempre.
       Object.keys(remoto).forEach(ordenId => {
-        aplicarCambioEstado(ordenId, remoto[ordenId].estado, { publicarRemoto: false });
+        recalcularEstadoOrden(ordenId);
       });
 
       // 🔴 Subimos automáticamente los estados que ya teníamos guardados
@@ -707,11 +711,9 @@ function restaurarBackup(){
   procesar(data);
 
   // Reaplicamos los estados y observaciones que estaban guardados
-  ordenes.forEach(o=>{
-    if(mapaEstados[o.Orden]){
-      o.EstadoRecupero = mapaEstados[o.Orden].EstadoRecupero || "no_pedido";
-    }
-  });
+  // 🔴 FIX: el Estado de Recupero se calcula solo desde el coloreo de los
+  // productos (procesar() ya lo hizo). No se restaura el valor guardado,
+  // porque podía estar desactualizado y pisar al correcto.
   guardarBackupEstados();
 
   document.getElementById("fileName").textContent = nombreArchivoActual;
@@ -983,6 +985,12 @@ function procesar(data){
   // 🔴 Estado de Recupero AUTOMÁTICO: ya no se asigna a mano. Se calcula
   // según el coloreo de los productos de cada orden (ninguno pintado =
   // No Pedido, todos pintados = Completo, mezcla = Faltan Cosas).
+  // Primero incorporamos el coloreo que ya llegó desde la nube (otro
+  // dispositivo), así el estado se calcula con TODOS los productos pintados.
+  Object.keys(productoEstadoRemotoCache || {}).forEach(clave => {
+    const est = productoEstadoRemotoCache[clave] && productoEstadoRemotoCache[clave].estado;
+    if(est) actualizarHistorialProducto(clave, est);
+  });
   ordenes.forEach(o=>{
     o.EstadoRecupero = calcularEstadoRecuperoAutomatico(o.Orden, o.detalles);
   });
