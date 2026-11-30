@@ -2015,12 +2015,30 @@ function formatFecha(v){
     return `${pad(fecha.d)}/${pad(fecha.m)}/${fecha.y}`;
   }
 
-  const d = new Date(v);
-  if(!isNaN(d)){
-    return `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()}`;
+  // 🔴 FIX: `new Date("03/12/2026")` en JavaScript lo lee como MES/DÍA
+  // (12 de marzo), no DÍA/MES. Los textos con barras los interpretamos
+  // nosotros como DD/MM/YYYY (formato argentino), y solo si el 2do número
+  // es mayor a 12 (imposible como mes) lo damos vuelta como MM/DD.
+  if(v instanceof Date){
+    return `${pad(v.getDate())}/${pad(v.getMonth()+1)}/${v.getFullYear()}`;
   }
 
-  return v;
+  const txt = v.toString().trim();
+
+  let m = txt.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})(?:\D.*)?$/);
+  if(m){
+    let dia = Number(m[1]), mes = Number(m[2]);
+    if(mes > 12 && dia <= 12){ [dia, mes] = [mes, dia]; }
+    return `${pad(dia)}/${pad(mes)}/${m[3]}`;
+  }
+
+  // ISO (YYYY-MM-DD[...]): se arma a mano para evitar corrimientos por zona horaria
+  m = txt.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:\D.*)?$/);
+  if(m){
+    return `${pad(Number(m[3]))}/${pad(Number(m[2]))}/${m[1]}`;
+  }
+
+  return txt;
 }
 
 function pad(n){
