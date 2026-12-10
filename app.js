@@ -1452,29 +1452,103 @@ function formatearRemitoCorto(remito){
  * (Certificado de Implante y/o Foja Quirúrgica). Odoo no tiene API para
  * nosotros: el script corre DENTRO de la pestaña de Odoo, con tu sesión.
  */
-function marcarEnOdoo(event, ordenId, cual){
+/** Aviso chico, no bloqueante (reemplaza al cartel de confirmación). */
+function toastRecupero(texto, tipo){
+  let cont = document.getElementById("toastRecupero");
+  if(!cont){
+    cont = document.createElement("div");
+    cont.id = "toastRecupero";
+    document.body.appendChild(cont);
+  }
+  const t = document.createElement("div");
+  t.className = `toast-recupero ${tipo || ""}`;
+  t.textContent = texto;
+  cont.appendChild(t);
+  setTimeout(() => t.classList.add("saliendo"), tipo === "error" ? 6000 : 2500);
+  setTimeout(() => t.remove(), tipo === "error" ? 6400 : 2900);
+  return t;
+}
+
+/* --- Comunicación con el userscript de Tampermonkey (corre en esta misma página) --- */
+const _pendientesOdoo = {};
+let _reqOdooSeq = 0;
+window.addEventListener("message", (ev) => {
+  const m = ev.data;
+  if(ev.source !== window || !m) return;
+  if(m.tipo === "recuperoTH:resultado" && _pendientesOdoo[m.reqId]){
+    _pendientesOdoo[m.reqId](m);
+    delete _pendientesOdoo[m.reqId];
+  }
+});
+
+function pedirActivacionOdoo(odooId, cual){
+  return new Promise(resolve => {
+    const reqId = ++_reqOdooSeq;
+    // Si el script no contesta en 5s (no instalado / página sin permiso) → sin respuesta
+    const timer = setTimeout(() => { delete _pendientesOdoo[reqId]; resolve({ sinRespuesta: true }); }, 5000);
+    _pendientesOdoo[reqId] = (m) => { clearTimeout(timer); resolve(m); };
+    window.postMessage({ tipo: "recuperoTH:activar", reqId, id: odooId, claves: [cual] }, "*");
+  });
+}
+
+/** Repinta los puntos C/F de la orden en la lista (tabla desktop y card) sin recargar nada. */
+function repintarPuntosCIFoja(o){
+  const clase = v => `semaforo-dot ${v === "VERDADERO" ? "si" : "no"}`;
+  const tr = document.querySelector(`tr[data-orden-tabla="${CSS.escape(o.Orden)}"]`);
+  if(tr){
+    const dots = tr.querySelectorAll(".celda-dot .semaforo-dot");
+    if(dots[0]) dots[0].className = clase(o.CI);
+    if(dots[1]) dots[1].className = clase(o.Foja);
+  }
+  const card = document.querySelector(`.fila[data-orden="${CSS.escape(o.Orden)}"]`);
+  if(card){
+    const items = card.querySelectorAll(".sf-item .semaforo-dot");
+    if(items[0]) items[0].className = clase(o.CI);
+    if(items[1]) items[1].className = clase(o.Foja);
+  }
+}
+
+const _enCursoOdoo = new Set();
+
+/**
+ * Activa CI o Foja en Odoo EN SEGUNDO PLANO: sin mensaje de confirmación y
+ * sin abrir pestañas. Si el userscript no responde, cae al método anterior
+ * (abrir la orden en una pestaña con ?auto=...).
+ */
+async function marcarEnOdoo(event, ordenId, cual){
   event.stopPropagation();
   const o = buscarOrdenPorId(ordenId);
   if(!o) return;
 
-  const campos = {
-    ci:   { nombre: "Certificado de Implante", ok: o.CI === "VERDADERO" },
-    foja: { nombre: "Foja Quirúrgica",         ok: o.Foja === "VERDADERO" }
-  };
-  const c = campos[cual];
-  if(!c) return;
+  const nombre = cual === "ci" ? "Certificado de Implante" : "Foja Quirúrgica";
+  const yaOk = cual === "ci" ? o.CI === "VERDADERO" : o.Foja === "VERDADERO";
+  if(yaOk){ toastRecupero(`${ordenId}: ${nombre} ya está activado`, ""); return; }
 
-  if(c.ok){
-    alert(`La orden ${ordenId} ya tiene ${c.nombre} activado en Odoo.`);
-    return;
-  }
-  if(!confirm(`Se va a abrir ${ordenId} en Odoo y se va a ACTIVAR:\n\n• ${c.nombre}\n\n¿Continuar?`)) return;
+  const clave = `${ordenId}|${cual}`;
+  if(_enCursoOdoo.has(clave)) return;
 
   const numeroOrden = parseInt((ordenId || "").replace(/\D/g, ""), 10);
   const odooId = numeroOrden - ODOO_ID_OFFSET;
   if(Number.isNaN(numeroOrden) || odooId <= 0) return;
 
-  window.open(`${ODOO_BASE_URL}/${odooId}?auto=${cual}`, "_blank", "noopener,noreferrer");
+  _enCursoOdoo.add(clave);
+  const aviso = toastRecupero(`${ordenId}: activando ${nombre}…`, "");
+  const r = await pedirActivacionOdoo(odooId, cual);
+  _enCursoOdoo.delete(clave);
+  aviso.remove();
+
+  if(r.ok){
+    if(cual === "ci") o.CI = "VERDADERO"; else o.Foja = "VERDADERO";
+    repintarPuntosCIFoja(o);
+    if(indiceSeleccionado >= 0 && filtradas[indiceSeleccionado] && filtradas[indiceSeleccionado].Orden === ordenId) mostrar(o);
+    toastRecupero(`${ordenId}: ${nombre} activado en Odoo ✔`, "ok");
+  }else if(r.sinRespuesta){
+    // Plan B: el script de segundo plano no contestó → pestaña (el script de Odoo lo activa ahí)
+    toastRecupero("Sin respuesta del script: abriendo Odoo en una pestaña…", "error");
+    window.open(`${ODOO_BASE_URL}/${odooId}?auto=${cual}`, "_blank", "noopener,noreferrer");
+  }else{
+    toastRecupero(`${ordenId}: no se pudo activar — ${r.error || "error desconocido"}`, "error");
+  }
 }
 
 function abrirOrdenOdoo(event, orden) {
@@ -1586,8 +1660,8 @@ function mostrar(o){
     <span class="badge-semaforo ${o.CI === 'VERDADERO' ? 'si' : 'no'}" title="Certificado de Implante: ${o.CI === 'VERDADERO' ? 'OK' : 'Falta'}">C</span>
     <span class="badge-semaforo ${o.Foja === 'VERDADERO' ? 'si' : 'no'}" title="Foja Quirúrgica: ${o.Foja === 'VERDADERO' ? 'OK' : 'Falta'}">F</span>
     <span class="badge-semaforo ${o.Devolucion === 'VERDADERO' ? 'dev-pendiente' : 'dev-ok'}" title="Devolución: ${o.Devolucion === 'VERDADERO' ? 'Pendiente' : 'OK'}">D</span>
-    <button class="btn-odoo-auto" onclick="marcarEnOdoo(event, '${o.Orden}', 'ci')" title="Abre la orden en Odoo y activa Certificado de Implante (requiere Tampermonkey)">⚡ CI</button>
-    <button class="btn-odoo-auto" onclick="marcarEnOdoo(event, '${o.Orden}', 'foja')" title="Abre la orden en Odoo y activa Foja Quirúrgica (requiere Tampermonkey)">⚡ Foja</button>
+    <button class="btn-odoo-auto" onclick="marcarEnOdoo(event, '${o.Orden}', 'ci')" title="Activa el Certificado de Implante en Odoo (segundo plano, requiere Tampermonkey)">⚡ CI</button>
+    <button class="btn-odoo-auto" onclick="marcarEnOdoo(event, '${o.Orden}', 'foja')" title="Activa la Foja Quirúrgica en Odoo (segundo plano, requiere Tampermonkey)">⚡ Foja</button>
     <button class="btn-odoo-link" onclick="abrirOrdenOdoo(event, '${o.Orden}')" title="Abrir en Odoo">${ICONS.link}</button>
   `;
 

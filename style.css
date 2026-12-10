@@ -1187,3 +1187,10 @@ svg { width: 100%; height: 100%; }
   border-radius:16px; cursor:pointer; white-space:nowrap; align-self:center;
 }
 .btn-odoo-auto:hover{ background:var(--verde, #16a34a); color:#fff; }
+
+/* Avisos chicos (toast) del portal */
+#toastRecupero{ position:fixed; right:16px; bottom:16px; z-index:99999; display:flex; flex-direction:column; gap:8px; align-items:flex-end; pointer-events:none; }
+.toast-recupero{ background:#0f172a; color:#fff; font:600 13px/1.3 inherit; padding:10px 14px; border-radius:10px; box-shadow:0 6px 18px rgba(0,0,0,.25); max-width:340px; transition:opacity .35s, transform .35s; }
+.toast-recupero.ok{ background:#16a34a; }
+.toast-recupero.error{ background:#dc2626; }
+.toast-recupero.saliendo{ opacity:0; transform:translateY(6px); }
