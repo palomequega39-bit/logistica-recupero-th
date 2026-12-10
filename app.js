@@ -1474,19 +1474,26 @@ const _pendientesOdoo = {};
 let _reqOdooSeq = 0;
 window.addEventListener("message", (ev) => {
   const m = ev.data;
-  if(ev.source !== window || !m) return;
-  if(m.tipo === "recuperoTH:resultado" && _pendientesOdoo[m.reqId]){
-    _pendientesOdoo[m.reqId](m);
-    delete _pendientesOdoo[m.reqId];
-  }
+  if(!m || ev.origin !== window.location.origin) return;
+  const pend = _pendientesOdoo[m.reqId];
+  if(!pend) return;
+  if(m.tipo === "recuperoTH:recibido") pend.recibido();
+  else if(m.tipo === "recuperoTH:resultado"){ pend.terminar(m); delete _pendientesOdoo[m.reqId]; }
 });
 
 function pedirActivacionOdoo(odooId, cual){
   return new Promise(resolve => {
     const reqId = ++_reqOdooSeq;
-    // Si el script no contesta en 5s (no instalado / página sin permiso) → sin respuesta
-    const timer = setTimeout(() => { delete _pendientesOdoo[reqId]; resolve({ sinRespuesta: true }); }, 5000);
-    _pendientesOdoo[reqId] = (m) => { clearTimeout(timer); resolve(m); };
+    let timer = null;
+    const terminar = (r) => { clearTimeout(timer); resolve(r); };
+    // 1) Si el script ni siquiera confirma que recibió el pedido en 2,5 s → no está instalado/activo.
+    timer = setTimeout(() => { delete _pendientesOdoo[reqId]; resolve({ sinRespuesta: true }); }, 2500);
+    // 2) Si confirmó, le damos hasta 25 s para hablar con Odoo (por si Tampermonkey pide un permiso).
+    const recibido = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { delete _pendientesOdoo[reqId]; resolve({ ok: false, error: "Odoo no respondió a tiempo (¿Tampermonkey pidió permiso para conectarse a technohealth.odoo.com?)" }); }, 25000);
+    };
+    _pendientesOdoo[reqId] = { recibido, terminar };
     window.postMessage({ tipo: "recuperoTH:activar", reqId, id: odooId, claves: [cual] }, "*");
   });
 }
