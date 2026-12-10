@@ -1446,6 +1446,37 @@ function formatearRemitoCorto(remito){
     .join("-");
 }
 
+/**
+ * Abre la orden en Odoo y le pide al userscript "Recupero TH" (Tampermonkey,
+ * ver /odoo-recupero-th.user.js) que active solo los botones que faltan
+ * (Certificado de Implante y/o Foja Quirúrgica). Odoo no tiene API para
+ * nosotros: el script corre DENTRO de la pestaña de Odoo, con tu sesión.
+ */
+function marcarEnOdoo(event, ordenId, cual){
+  event.stopPropagation();
+  const o = buscarOrdenPorId(ordenId);
+  if(!o) return;
+
+  const campos = {
+    ci:   { nombre: "Certificado de Implante", ok: o.CI === "VERDADERO" },
+    foja: { nombre: "Foja Quirúrgica",         ok: o.Foja === "VERDADERO" }
+  };
+  const c = campos[cual];
+  if(!c) return;
+
+  if(c.ok){
+    alert(`La orden ${ordenId} ya tiene ${c.nombre} activado en Odoo.`);
+    return;
+  }
+  if(!confirm(`Se va a abrir ${ordenId} en Odoo y se va a ACTIVAR:\n\n• ${c.nombre}\n\n¿Continuar?`)) return;
+
+  const numeroOrden = parseInt((ordenId || "").replace(/\D/g, ""), 10);
+  const odooId = numeroOrden - ODOO_ID_OFFSET;
+  if(Number.isNaN(numeroOrden) || odooId <= 0) return;
+
+  window.open(`${ODOO_BASE_URL}/${odooId}?auto=${cual}`, "_blank", "noopener,noreferrer");
+}
+
 function abrirOrdenOdoo(event, orden) {
   event.stopPropagation();
 
@@ -1555,6 +1586,8 @@ function mostrar(o){
     <span class="badge-semaforo ${o.CI === 'VERDADERO' ? 'si' : 'no'}" title="Certificado de Implante: ${o.CI === 'VERDADERO' ? 'OK' : 'Falta'}">C</span>
     <span class="badge-semaforo ${o.Foja === 'VERDADERO' ? 'si' : 'no'}" title="Foja Quirúrgica: ${o.Foja === 'VERDADERO' ? 'OK' : 'Falta'}">F</span>
     <span class="badge-semaforo ${o.Devolucion === 'VERDADERO' ? 'dev-pendiente' : 'dev-ok'}" title="Devolución: ${o.Devolucion === 'VERDADERO' ? 'Pendiente' : 'OK'}">D</span>
+    <button class="btn-odoo-auto" onclick="marcarEnOdoo(event, '${o.Orden}', 'ci')" title="Abre la orden en Odoo y activa Certificado de Implante (requiere Tampermonkey)">⚡ CI</button>
+    <button class="btn-odoo-auto" onclick="marcarEnOdoo(event, '${o.Orden}', 'foja')" title="Abre la orden en Odoo y activa Foja Quirúrgica (requiere Tampermonkey)">⚡ Foja</button>
     <button class="btn-odoo-link" onclick="abrirOrdenOdoo(event, '${o.Orden}')" title="Abrir en Odoo">${ICONS.link}</button>
   `;
 
