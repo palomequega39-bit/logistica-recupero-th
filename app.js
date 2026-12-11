@@ -1482,6 +1482,10 @@ window.addEventListener("message", (ev) => {
 });
 
 function pedirActivacionOdoo(odooId, cual){
+  return pedirAlScript({ tipo: "recuperoTH:activar", id: odooId, claves: [cual] });
+}
+
+function pedirAlScript(mensaje){
   return new Promise(resolve => {
     const reqId = ++_reqOdooSeq;
     let timer = null;
@@ -1494,7 +1498,7 @@ function pedirActivacionOdoo(odooId, cual){
       timer = setTimeout(() => { delete _pendientesOdoo[reqId]; resolve({ ok: false, error: "Odoo no respondió a tiempo (¿Tampermonkey pidió permiso para conectarse a technohealth.odoo.com?)" }); }, 25000);
     };
     _pendientesOdoo[reqId] = { recibido, terminar };
-    window.postMessage({ tipo: "recuperoTH:activar", reqId, id: odooId, claves: [cual] }, "*");
+    window.postMessage(Object.assign({ reqId }, mensaje), "*");
   });
 }
 
@@ -1555,6 +1559,90 @@ async function marcarEnOdoo(event, ordenId, cual){
     window.open(`${ODOO_BASE_URL}/${odooId}?auto=${cual}`, "_blank", "noopener,noreferrer");
   }else{
     toastRecupero(`${ordenId}: no se pudo activar — ${r.error || "error desconocido"}`, "error");
+  }
+}
+
+/* ---------- Nueva actividad en Odoo (vence a 5 días, asignada a Gastón) ---------- */
+const DIAS_VENCIMIENTO_ACTIVIDAD = 5;
+const CLAVE_ULTIMO_RESUMEN = "recuperoTH_ultimoResumenActividad";
+
+function fechaISOLocal(d){
+  const p2 = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`;
+}
+
+function cerrarPopoverActividad(){
+  const el = document.getElementById("popoverActividad");
+  if(el) el.remove();
+}
+
+/** Muestra un cuadrito con el resumen (opcional) y un botón Crear. Enter = crear, Esc = cerrar. */
+function abrirActividadOdoo(event, ordenId){
+  event.stopPropagation();
+  cerrarPopoverActividad();
+
+  let ultimo = "";
+  try{ ultimo = localStorage.getItem(CLAVE_ULTIMO_RESUMEN) || ""; }catch(e){}
+
+  const pop = document.createElement("div");
+  pop.id = "popoverActividad";
+  pop.innerHTML = `
+    <label>Nueva actividad en ${ordenId} <small>(vence en ${DIAS_VENCIMIENTO_ACTIVIDAD} días · Gastón Palomeque)</small></label>
+    <input type="text" id="inputResumenActividad" maxlength="200" placeholder="Resumen (opcional)">
+    <div class="popover-actividad-acciones">
+      <button type="button" class="btn-cancelar-act">Cancelar</button>
+      <button type="button" class="btn-crear-act">Crear actividad</button>
+    </div>`;
+  document.body.appendChild(pop);
+
+  const r = event.currentTarget.getBoundingClientRect();
+  pop.style.top = `${Math.min(r.bottom + 8, window.innerHeight - 170)}px`;
+  pop.style.left = `${Math.max(8, Math.min(r.left - 120, window.innerWidth - 340))}px`;
+
+  const input = pop.querySelector("#inputResumenActividad");
+  input.value = ultimo;
+  input.focus(); input.select();
+
+  const crear = () => { const txt = input.value.trim(); cerrarPopoverActividad(); crearActividadOdoo(ordenId, txt); };
+  pop.querySelector(".btn-crear-act").onclick = crear;
+  pop.querySelector(".btn-cancelar-act").onclick = cerrarPopoverActividad;
+  input.addEventListener("keydown", e => {
+    if(e.key === "Enter"){ e.preventDefault(); crear(); }
+    else if(e.key === "Escape"){ cerrarPopoverActividad(); }
+  });
+  pop.addEventListener("click", e => e.stopPropagation());
+  setTimeout(() => document.addEventListener("click", cerrarPopoverActividad, { once: true }), 0);
+}
+
+async function crearActividadOdoo(ordenId, resumen){
+  const numeroOrden = parseInt((ordenId || "").replace(/\D/g, ""), 10);
+  const odooId = numeroOrden - ODOO_ID_OFFSET;
+  if(Number.isNaN(numeroOrden) || odooId <= 0) return;
+
+  const clave = `${ordenId}|actividad`;
+  if(_enCursoOdoo.has(clave)) return;
+  _enCursoOdoo.add(clave);
+
+  try{ localStorage.setItem(CLAVE_ULTIMO_RESUMEN, resumen || ""); }catch(e){}
+
+  const hoy = new Date();
+  const vence = new Date(hoy); vence.setDate(vence.getDate() + DIAS_VENCIMIENTO_ACTIVIDAD);
+
+  const aviso = toastRecupero(`${ordenId}: creando actividad…`, "");
+  const r = await pedirAlScript({
+    tipo: "recuperoTH:actividad", id: odooId, resumen,
+    planDate: fechaISOLocal(hoy), vence: fechaISOLocal(vence)
+  });
+  _enCursoOdoo.delete(clave);
+  aviso.remove();
+
+  if(r.ok){
+    const [y, m, d] = r.vence.split("-");
+    toastRecupero(`${ordenId}: actividad creada — vence ${d}/${m}/${y} ✔`, "ok");
+  }else if(r.sinRespuesta){
+    toastRecupero("El script de Tampermonkey no responde: no se creó la actividad (¿está instalado y activo en este navegador?)", "error");
+  }else{
+    toastRecupero(`${ordenId}: no se pudo crear la actividad — ${r.error || "error desconocido"}`, "error");
   }
 }
 
@@ -1669,6 +1757,7 @@ function mostrar(o){
     <span class="badge-semaforo ${o.Devolucion === 'VERDADERO' ? 'dev-pendiente' : 'dev-ok'}" title="Devolución: ${o.Devolucion === 'VERDADERO' ? 'Pendiente' : 'OK'}">D</span>
     <button class="btn-odoo-auto" onclick="marcarEnOdoo(event, '${o.Orden}', 'ci')" title="Activa el Certificado de Implante en Odoo (segundo plano, requiere Tampermonkey)">⚡ CI</button>
     <button class="btn-odoo-auto" onclick="marcarEnOdoo(event, '${o.Orden}', 'foja')" title="Activa la Foja Quirúrgica en Odoo (segundo plano, requiere Tampermonkey)">⚡ Foja</button>
+    <button class="btn-odoo-auto" onclick="abrirActividadOdoo(event, '${o.Orden}')" title="Crea una actividad en Odoo (vence en 5 días, asignada a Gastón Palomeque)">📅 Actividad</button>
     <button class="btn-odoo-link" onclick="abrirOrdenOdoo(event, '${o.Orden}')" title="Abrir en Odoo">${ICONS.link}</button>
   `;
 
